@@ -24,35 +24,36 @@ import makefun_bot  # noqa: E402
 SOL = 1_000_000_000
 
 # --- entry filters -------------------------------------------------------
-MIN_REAL_SOL = 8.0          # real quote reserve must already be this deep
-MAX_REAL_SOL = 72.0         # leave headroom before the curve completes
+MIN_REAL_SOL = 6.0          # real quote reserve must already be this deep
+MAX_REAL_SOL = 50.0         # leave headroom before the curve completes
 MIN_AGE_SLOTS = 25          # let the first sniper scramble settle
-MAX_AGE_SLOTS = 9_000       # about an hour; older coins rarely re-ignite
-MIN_TRADES = 8
-MIN_BUYERS = 5
-WINDOW_SLOTS = 250          # recent-flow window, roughly 100 seconds
-MIN_BUY_FLOW_SOL = 0.8      # buy volume inside the window
-MIN_FLOW_RATIO = 1.6        # buy volume over sell volume in the window
-MIN_MOMENTUM = 0.04         # price gain across the window
-MAX_MOMENTUM = 1.20         # above this the move is already vertical
-MAX_LAUNCH_MULTIPLE = 14.0  # price versus the launch price
+MAX_AGE_SLOTS = 6_000       # about 40 minutes; older coins rarely re-ignite
+MIN_TRADES = 15
+MIN_BUYERS = 8
+WINDOW_SLOTS = 200          # recent-flow window, roughly 80 seconds
+MIN_BUY_FLOW_SOL = 1.0      # buy volume inside the window
+MIN_FLOW_RATIO = 2.0        # buy volume over sell volume in the window
+MIN_MOMENTUM = 0.05         # price gain across the window
+MAX_MOMENTUM = 0.80         # above this the move is already vertical
+MAX_LAUNCH_MULTIPLE = 4.0   # price versus the launch price
 MAX_SINGLE_SELL_SHARE = 0.35  # one sell this big versus reserves = dump
-STALE_SLOTS = 70            # last trade must be this fresh
-MAX_STAKE_SOL = 0.70
-MIN_STAKE_SOL = 0.05
+STALE_SLOTS = 50            # last trade must be this fresh
+MAX_STAKE_SOL = 0.25
+MIN_STAKE_SOL = 0.02
 BUY_SLIPPAGE_BPS = 1_500
 SELL_SLIPPAGE_BPS = 5_000
-REENTRY_COOLDOWN_SLOTS = 600
+REENTRY_COOLDOWN_SLOTS = 999_999  # one shot per coin, no revenge trades
+MAX_ENTRIES = 60            # cap the fee bleed across the whole window
 
 # --- exit rules ----------------------------------------------------------
-TAKE_PROFIT = 1.55          # value / cost at which we bank the whole trade
-TRAIL_ARM = 1.32            # trailing stop arms once this far ahead
-TRAIL_GIVEBACK = 0.82       # sell when value falls to this share of peak
-STOP_LOSS = 0.72
-SOFT_TIME_SLOTS = 1_800     # ~12 min: leave if not clearly working
-SOFT_TIME_MIN_RATIO = 1.10
-HARD_TIME_SLOTS = 3_600     # ~24 min: leave regardless
-IDLE_SLOTS = 420            # no trades for this long while holding = dead
+TAKE_PROFIT = 1.60          # value / cost at which we bank the whole trade
+TRAIL_ARM = 1.35            # trailing stop arms once this far ahead
+TRAIL_GIVEBACK = 0.80       # sell when value falls to this share of peak
+STOP_LOSS = 0.75
+SOFT_TIME_SLOTS = 900       # ~6 min: leave if it is going nowhere
+SOFT_TIME_MIN_RATIO = 1.00
+HARD_TIME_SLOTS = 4_500     # ~30 min: leave regardless
+IDLE_SLOTS = 600            # no trades for this long while holding = dead
 NEAR_COMPLETE_SOL = 80.0    # this close to graduation, let it complete
 
 
@@ -85,6 +86,7 @@ held = {}        # mint -> {"slot": entry slot, "peak": best value/cost}
 exited_at = {}   # mint -> slot of our last sell fill
 round_trips = set()
 first_slot = None
+entries_sent = 0
 
 
 def curve_price(curve):
@@ -232,7 +234,7 @@ def exit_reason(state, mint, slot):
 
 
 def on_batch(state, batch):
-    global first_slot
+    global first_slot, entries_sent
     slot = batch["slot"]
     if first_slot is None:
         first_slot = slot
@@ -296,6 +298,8 @@ def on_batch(state, batch):
     for _, mint in scored:
         if buys >= slots_free or len(orders) >= caps["max_orders_per_batch"]:
             break
+        if entries_sent >= MAX_ENTRIES and not relaxed:
+            break
         cap = state.max_buy_lamports(mint)
         stake = min(cap, int(MAX_STAKE_SOL * SOL))
         if stake < int(MIN_STAKE_SOL * SOL) or free < stake + tx:
@@ -309,6 +313,7 @@ def on_batch(state, batch):
         held[mint] = {"slot": slot, "peak": 1.0}
         free -= stake + tx
         buys += 1
+        entries_sent += 1
     return orders
 
 
